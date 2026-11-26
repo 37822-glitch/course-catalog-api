@@ -2,6 +2,11 @@ import httpx
 
 
 BASE = "http://localhost:8000"
+token = httpx.post(
+    BASE + "/auth/login",
+    data={"username": "admin@example.com", "password": "admin-demo-password"},
+).json()["access_token"]
+headers = {"Authorization": f"Bearer {token}"}
 
 CASES = [
     ("email already taken", "/students",
@@ -18,7 +23,7 @@ CASES = [
 
 failed = 0
 for title, path, body, status, slug in CASES:
-    response = httpx.post(BASE + path, json=body)
+    response = httpx.post(BASE + path, json=body, headers=headers)
     kind = response.json().get("type", "-").rsplit("/", 1)[-1]
     ok = response.status_code == status and kind == slug
     failed += not ok
