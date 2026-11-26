@@ -263,3 +263,29 @@ likes. A router-level login check alone does not establish ownership or an admin
 role. The health route, public course catalog, login and approved aggregate
 statistics would remain outside it. Public student creation needs a separate
 controlled registration policy, or an admin-only router.
+
+### Task 2: upgrade outdated password hashes at login
+
+`auth.authenticate` now calls `password_hash.verify_and_update`. It saves and
+commits a replacement hash only when the user exists, the password is valid and
+the library returns a new hash. Unknown users still verify the dummy hash.
+
+Observed with Daniyar's demo account in a separate disposable database:
+
+| Case | HTTP status | Stored hash |
+|---|---|---|
+| Initial weak hash | — | Argon2id `m=1024,t=1,p=1` |
+| Wrong password | 401 | Unchanged |
+| First correct login | 200 | Upgraded to `m=65536,t=3,p=4` |
+| Second correct login | 200 | Unchanged; already current |
+| Wrong password after upgrade | 401 | Unchanged |
+| Unknown email | 401 | No user created or updated |
+
+The update happens at login because this is when the application has the
+plaintext password needed to compute a new hash. An old hash cannot be converted
+to a stronger one without the password. Users who do not log in for years keep
+their older hashes until their next successful login or a password reset.
+
+The experiment restored the original hash and reran the demo-user seed in its
+disposable database. The main database's passwords and records were preserved.
+All 38 existing backend tests passed after this change. No migration is needed.
