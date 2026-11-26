@@ -231,5 +231,35 @@ making requests as the user, so it does not replace XSS prevention.
   Any string can satisfy that presence check; verifySession asks the API to
   validate the token and current user before rendering account data.
 
-This implements the core Lab 9 submission. Lab 9 extras are not mixed into main;
-the document requires them on a separate `lab9-extras` branch if undertaken.
+The core submission stays on `main`; the experiments below are on `lab9-extras`.
+
+## Bonus
+
+### Task 1: closed by default
+
+Tested a router whose authentication dependency is inherited by every route:
+
+```python
+protected = APIRouter(dependencies=[Depends(get_current_user)])
+
+@protected.get("/secret")
+def secret():
+    return {"ok": True}
+
+app.include_router(protected)
+```
+
+Observed `GET /secret`: anonymous **401**, student **200**, admin **200**.
+The anonymous response used Problem Details and `WWW-Authenticate: Bearer`;
+both authenticated responses were `{"ok": true}`. `scan_routes.py` discovered
+the route automatically, and did not classify it as open.
+
+The demonstration `/secret` and its temporary router were removed after the
+experiment, as required by the handout. The core routes are unchanged.
+
+For the final project I would move enrollment operations, profile reads and
+likes into protected routers, retaining additional self/admin checks and unique
+likes. A router-level login check alone does not establish ownership or an admin
+role. The health route, public course catalog, login and approved aggregate
+statistics would remain outside it. Public student creation needs a separate
+controlled registration policy, or an admin-only router.
