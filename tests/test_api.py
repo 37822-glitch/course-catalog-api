@@ -3,6 +3,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, update
+from sqlalchemy.engine import make_url
 
 
 class DatabaseConfigurationTests(unittest.TestCase):
@@ -11,12 +12,12 @@ class DatabaseConfigurationTests(unittest.TestCase):
         db = importlib.import_module("db")
 
         self.assertEqual(
-            config.settings.database_url,
-            "postgresql+psycopg://catalog_app:change-me@localhost:5432/course_catalog",
+            db.engine.url,
+            make_url(config.settings.database_url),
         )
         self.assertIsInstance(config.settings.sql_echo, bool)
         self.assertEqual(db.engine.echo, config.settings.sql_echo)
-        self.assertEqual(db.engine.url.database, "course_catalog")
+        self.assertEqual(db.engine.url.drivername, "postgresql+psycopg")
         self.assertIs(db.SessionLocal.kw["bind"], db.engine)
 
 
@@ -26,7 +27,7 @@ class DatabaseModelTests(unittest.TestCase):
 
         self.assertEqual(
             set(orm_models.Base.metadata.tables),
-            {"courses", "students", "enrollments"},
+            {"courses", "students", "enrollments", "users"},
         )
 
         course = orm_models.Course.__table__
@@ -154,6 +155,12 @@ class EnrollmentDatabaseRouteTests(unittest.TestCase):
         cls.client = TestClient(main.app)
         cls.db_module = importlib.import_module("db")
         cls.models = importlib.import_module("models")
+        response = cls.client.post(
+            "/auth/login",
+            data={"username": "admin@example.com", "password": "admin-demo-password"},
+        )
+        cls.headers = {"Authorization": "Bearer " + response.json()["access_token"]}
+        cls.client.headers.update(cls.headers)
 
     def setUp(self) -> None:
         self._remove_test_student()
@@ -221,7 +228,7 @@ class EnrollmentDatabaseRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
 
     def test_known_constraint_errors_are_mapped_to_client_responses(self) -> None:
-        client = TestClient(self.client.app, raise_server_exceptions=False)
+        client = TestClient(self.client.app, raise_server_exceptions=False, headers=self.headers)
         cases = (
             (
                 "/students",

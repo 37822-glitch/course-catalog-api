@@ -273,9 +273,14 @@ class SQLQueryCounterTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["x-sql-queries"], "1")
 
-    def test_student_nested_query_uses_three_batched_sql_queries(self) -> None:
+    def test_student_nested_query_uses_three_batches_plus_authentication(self) -> None:
+        token = self.client.post(
+            "/auth/login",
+            data={"username": "admin@example.com", "password": "admin-demo-password"},
+        ).json()["access_token"]
         response = self.client.post(
             "/graphql",
+            headers={"Authorization": f"Bearer {token}"},
             json={
                 "query": "{ students { name enrollments { course { title } } } }"
             },
@@ -283,7 +288,7 @@ class SQLQueryCounterTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("errors", response.json())
-        self.assertEqual(response.headers["x-sql-queries"], "3")
+        self.assertEqual(response.headers["x-sql-queries"], "4")
 
     def test_enrollment_nested_query_uses_three_batched_sql_queries(self) -> None:
         response = self.client.post(
