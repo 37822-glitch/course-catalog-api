@@ -1,177 +1,225 @@
 # course-catalog-api
 
-Backend of the course catalog: FastAPI, SQLAlchemy 2.1, PostgreSQL, Alembic and
-GraphQL on Strawberry as a second entrance (Labs 4–8, "Advanced Web Technologies").
+Backend of the course catalog: FastAPI, SQLAlchemy, PostgreSQL, Alembic,
+Strawberry GraphQL and JWT login with roles (Labs 4–9, Advanced Web Technologies).
+Frontend: [YZ-AWT](https://github.com/37822-glitch/YZ-AWT).
 
 ## How to run
 
-You need Python 3.11 or newer and PostgreSQL 16 or newer.
-
-Once, as the `postgres` superuser, create the role and the database:
+Requires Python 3.11+, PostgreSQL 16+, and Node.js for the frontend.
+Once, as the PostgreSQL superuser:
 
 ```sql
 CREATE ROLE catalog_app LOGIN PASSWORD 'change-me';
 CREATE DATABASE course_catalog OWNER catalog_app;
 ```
 
-Then, from the project folder:
+From this backend repository, for a **new local installation**:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+python - <<'PY'
+from pathlib import Path
+import secrets
+path = Path(".env")
+path.write_text(path.read_text().replace("SECRET_KEY=", "SECRET_KEY=" + secrets.token_hex(32)))
+PY
 alembic upgrade head
 psql -h localhost -U catalog_app -d course_catalog -v ON_ERROR_STOP=1 -f seed.sql
+python seed_users.py
 alembic check
 fastapi dev main.py
 ```
 
-REST docs: <http://localhost:8000/docs>. GraphiQL:
-<http://localhost:8000/graphql>. The password `change-me` is for training; real
-projects do not commit passwords.
+The PostgreSQL password in the example is `change-me`, for local teaching only.
+Adjust `DATABASE_URL` in `.env` to your PostgreSQL installation.
+The generated signing key stays in ignored `.env`; `.env.example` has no key.
+Settings reject a missing key or one shorter than 32 characters.
+`ACCESS_TOKEN_MINUTES=15`; keep the frontend cookie lifetime of 900 seconds in sync.
 
-## What changed in the API
+For an existing installation, keep your `.env` and records: install dependencies,
+add a generated `SECRET_KEY` if missing, and run `alembic upgrade head`.
+Run `seed_users.py` once if you need the four demo accounts.
+**Reseeding resets data:** `seed.sql` clears all four tables, including users;
+after it always run `python seed_users.py`. The latter resets only users.
+The scripts assume the seeded profiles have IDs 1–3.
 
-- REST rule failures now use RFC 9457 Problem Details with
-  `application/problem+json` and a stable `type` URI. The shared rules live in
-  `services.py`; `problem.py` translates their codes for HTTP.
-- `/graphql` now accepts GraphQL POST requests and opens GraphiQL in a browser.
-  GraphiQL is an interactive development client, while an application sends the
-  same query and variables as JSON.
-- `enroll` and `likeCourse` return expected rule failures inside `data` as
-  `userErrors`. Invalid query text or an unexpected resolver failure appears in
-  top-level `errors`.
-- Every response has an `X-SQL-Queries` header. It counts database statements in
-  that HTTP request and makes N+1 behavior measurable.
-- GraphQL rejects a depth above 5, more than 10 aliases, a `limit` outside
-  1–100, and invalid numeric student IDs. Unexpected exception text is masked;
-  `GRAPHQL_INTROSPECTION` controls schema introspection.
-- REST gained `GET /students/{id}` and
-  `GET /students/{id}/enrollments` for the REST version of the My courses page.
+REST documentation: [Swagger UI](http://localhost:8000/docs).
+GraphQL editor: [GraphiQL](http://localhost:8000/graphql).
+Swagger's Authorize button takes the e-mail in its username field.
 
-## Example queries
+Demo accounts, intentionally public classroom credentials:
 
-The “My courses” query (in the GraphiQL Variables panel: `{"id": "2"}`):
+| E-mail | Role | Password |
+|---|---|---|
+| admin@example.com | admin, no student profile | admin-demo-password |
+| aigerim@example.com | student, profile 1 | aigerim-demo-pass |
+| daniyar@example.com | student, profile 2 | daniyar-demo-pass |
+| asel@example.com | student, profile 3 | asel-demo-password |
 
-```graphql
-query MyCourses($id: ID!) {
-  student(id: $id) {
-    name
-    enrollments {
-      id
-      course { title credits level }
-    }
-  }
-}
+In the frontend repository:
+
+```bash
+npm ci
+# In .env.local: API_URL=http://localhost:8000
+npm run dev
 ```
 
-The `enroll` mutation:
+Open [Log in](http://localhost:3000/login) in Chrome, Firefox or Edge.
+These browsers support Secure cookies on localhost.
+`/account` displays the authenticated e-mail and role and offers logout.
+The browser submits a Server Action; only the Next.js server sends the Bearer
+token to FastAPI. Tokens are not placed in localStorage or client props.
 
-```graphql
-mutation {
-  enroll(input: {courseId: "api-design", studentId: "1"}) {
-    enrollment { id course { title } student { name } }
-    userErrors { code message }
-  }
-}
+Lab 5/8 pages remain unchanged as instructed. Public course and My courses reads
+still work. The older enrollment form does not forward the new session token;
+its anonymous REST enrollment now returns 401. Log in/account is the frontend
+scope of Lab 9; connecting all existing mutations is future work.
+
+Run the supplied checks against a **disposable seeded database**, with the API
+and database scripts using the same `DATABASE_URL`. In particular,
+`try_access.py` deletes web-security enrollments before and after its cases.
+
+```bash
+python check_users.py
+python try_auth.py
+python try_tokens.py
+python try_timing.py
+python try_access.py
+python try_errors.py
+python try_graphql_access.py
+python try_graphql.py
+python try_n_plus_1.py
+python measure.py
+python scan_routes.py
+python scan_graphql.py
+python -m unittest discover -s tests
 ```
 
-A successful answer has an enrollment and no rule errors:
+Verified on 2026-11-26 using a separate newly created
+`course_catalog_lab9_check` database: migrations 0001 → 0002 → 0003, seed
+6 courses / 3 students / 6 enrollments / 4 users, and no pending Alembic changes.
+The existing main database was preserved (6 courses / 5 students / 6 enrollments)
+and received migration 0003 and demo users.
 
-```json
-{
-  "data": {
-    "enroll": {
-      "enrollment": {
-        "id": "7",
-        "course": { "title": "API Design: REST vs GraphQL" },
-        "student": { "name": "Aigerim Sadykova" }
-      },
-      "userErrors": []
-    }
-  }
-}
-```
+Observed results: users 4/4, login 6/6, tokens 9/9, access matrix 14/14,
+REST errors 5/5, GraphQL permissions 9/9, previous GraphQL checks 8/8.
+Both authenticated N+1 probes use 4 SQL statements.
+`measure.py` reports REST: 5 requests, 2 rounds, 1130 bytes, 5 SQL statements;
+GraphQL: 1 request, 1 round, 339 bytes, 3 SQL statements.
+Response sizes can vary with timestamps and data.
+Existing backend tests: 38 passed; frontend: 26 passed, lint and production build passed.
 
-Repeating an existing enrollment, for example `courseId: "ai-integration"` and
-`studentId: "3"`, returns a rule error inside `data`:
+## Access matrix
 
-```json
-{
-  "data": {
-    "enroll": {
-      "enrollment": null,
-      "userErrors": [
-        {
-          "code": "ALREADY_ENROLLED",
-          "message": "Student is already enrolled in this course"
-        }
-      ]
-    }
-  }
-}
-```
+Observed from `try_access.py`: 14 of 14 as expected.
+“—” means the administrator has no own student profile.
 
-## REST vs GraphQL comparison
+| Request | Anonymous | Student | Administrator |
+|---|---|---|---|
+| `GET /courses` | 200 | 200 | 200 |
+| `GET /me` | 401 | 200 | 200 |
+| `GET /enrollments` | 401 | 403 | 200 |
+| `POST /enrollments`, for yourself | 401 | 201 | — |
+| `POST /enrollments`, for another | 401 | 403 | 201 |
 
-The “My courses” screen of student 2; numbers from `measure.py` on the starting
-data.
+REST failures use the existing Problem Details handler, preserving
+`WWW-Authenticate: Bearer` for 401. GraphQL field denials normally use HTTP 200
+with top-level `errors`; an invalid token is rejected earlier with HTTP 401.
+`UserOut` and GraphQL `User` explicitly exclude the password hash.
 
-| Criterion | REST | GraphQL | Source |
-|-----------|------|---------|--------|
-| Requests and rounds per screen | 5 requests, 2 rounds | 1 request, 1 round | `measure.py`, step 8 |
-| Bytes in the responses | 1130 bytes | 339 bytes | `measure.py`, step 8 |
-| SQL queries per screen | 5 | 3 | `measure.py`, `X-SQL-Queries` |
-| SQL growth with more students | Separate resource requests grow with the resources the screen needs | With DataLoaders: 3 queries for both 3 and 20 students; before them the two nested queries grew from 7/7 to 27/24 | `try_n_plus_1.py`, experiments 4–5 |
-| Error in the query text | Route and parameter shape is fixed by the server; an unknown route is an HTTP error | Status remains 200 and details arrive in `errors`, including a `Did you mean` hint | experiments 1 and 8 |
-| Expected rule error (repeated enrollment) | 409 Problem Details | 200 with `ALREADY_ENROLLED` in `data.enroll.userErrors` | steps 1 and 4 |
-| HTTP cache | Standard HTTP methods, URLs, status codes, and cache headers work directly with shared HTTP caches | Usually POST to one URL, so ordinary HTTP caching needs application-aware persisted queries or another GraphQL cache | lecture section 14 |
-| Protection from “expensive” queries | Route code fixes the work; each route applies its own pagination | Query depth 5, at most 10 aliases, checked arguments, masked internal errors, configurable introspection | experiments 6 and 7 |
+## Open spots
 
-**Conclusion.** I would keep simple resource lists and CRUD endpoints on REST,
-because their URLs and HTTP semantics remain easy to cache and inspect. For a
-composite personal screen such as My courses, GraphQL is the better fit: it used
-1 request instead of 5, 1 network round instead of 2, 339 bytes instead of
-1130, and 3 SQL statements instead of 5. DataLoaders also kept the nested query
-at 3 SQL statements when the data grew from 3 to 20 students.
+The two scanners intentionally leave these 16 surfaces open in the core lab.
+REST reports 11 routes, 8 open; GraphQL probes 11 fields, 8 open.
+A 404 or 422 is not an authentication denial: the request reached lookup or
+validation. GraphQL mutations may report `userErrors` while still being open.
+
+| Route or field | Verdict | How to close it |
+|---|---|---|
+| `GET /` | By design: public health message | Keep public; expose no operational secrets |
+| `GET /courses` | By design: public catalog | Keep public; apply auth if catalog becomes private |
+| `GET /courses/{id}` | By design: public course details | Same catalog policy |
+| `POST /courses/{id}/like` | Hole: anyone can repeatedly inflate likes | Require a user and a unique user/course like |
+| `POST /students` | Hole: anyone can create profiles | Restrict to admins or a controlled registration flow |
+| `GET /students/{id}` | Hole: anyone can read another student's email | Require self or admin; return only allowed fields |
+| `GET /students/{id}/enrollments` | Hole: anyone can read another student's courses | Apply self-or-admin ownership check |
+| `GET /stats/courses` | By design: aggregate enrollment counts | Keep public if aggregates are approved; otherwise admin |
+| GraphQL `courses` | By design: public catalog | Same policy as REST catalog |
+| GraphQL `course` | By design: public course details | Same policy as REST course |
+| GraphQL `student` | Hole: name and course history are public, although email is protected | Self/admin permission for profile reads |
+| GraphQL `enrollments` | Hole: anyone can enumerate enrollments | Admin-only root or filter to current student |
+| GraphQL `Course.enrollments` | Hole: public route to course rosters | Authorize/filter the type field, not just its root |
+| GraphQL `Student.enrollments` | Hole: public route to another student's history | Self/admin permission on this type field |
+| GraphQL `enroll` | Hole: anonymous callers can enroll any student | Share current-user/owner checks with REST |
+| GraphQL `likeCourse` | Hole: anonymous repeated likes | Share authenticated unique-like policy with REST |
+
+The inherited Lab 8 bonus `createStudent` is also still open; the supplied
+11-probe scanner does not enumerate it. Restrict it together with REST
+`POST /students` in a future authorization policy.
+Lab 8's validation-to-Problem-Details bonus is also preserved: validation errors
+already use `application/problem+json`, unlike the unextended lab starter.
+
+## Threat table
+
+| Where | What can break | How it is covered | How I checked |
+|---|---|---|---|
+| The login form | Password guessing; discovering registered emails | Generic 401/message; Argon2 verification even for unknown email; attempt limiting remains open | `try_auth.py`; experiment 2 |
+| Passwords and the key | Plaintext passwords, weak/shared signing key, leaked hash | Salted Argon2id; key generated into ignored env; minimum key length; response schemas exclude hash | `check_users.py`; experiment 1; `/me` and GraphQL schema |
+| Token and role | Forged/expired JWT, wrong issuer, stale privileges | Explicit HS256, required exp/sub/iss, signature/expiry/issuer checks; user and role fetched from DB | `try_tokens.py`; experiments 3–4 |
+| Permissions on objects | Authenticated student acts for another; nested GraphQL bypass | REST owner check; admin dependency; permission on nullable Student.email; other surfaces listed above remain open | Access matrix; GraphQL access checks; experiments 5–6 |
+| Cookie and Next.js | Script reads token; forged cookie bypasses proxy; cross-site request | HttpOnly, Secure, SameSite=Lax; Server Action origin checks; DAL verifies through API | Browser flags, empty document.cookie; experiment 7 |
+| Logout and lifetime | Copied JWT keeps working after browser logout | Cookie deletion and 15-minute expiry only; no server revocation in core | Experiment 8: cookie gone, copied token still 200 |
+
+Deliberately not closed:
+
+- Login attempt limiting would use shared Redis counters with expiry and atomic
+  updates across workers, combining account and source/IP budgets with backoff.
+  A limit keyed only by email lets attackers lock out a victim; IP-only limits
+  also punish shared networks and can be bypassed by distributed sources.
+- For revocation I would add a per-user token version checked against the DB and
+  increment it on logout/password reset. This needs a migration and changes to
+  token issue/verification; it revokes all that user's sessions, not one device.
+  Per-session revocation would instead need session IDs and stored session state.
 
 ## Experiment log
 
-| # | Experiment | What I saw | Cause | How I fixed it |
-|---|------------|------------|-------|----------------|
-| 1 | a typo in a field name, an argument name in `snake_case` | `Cannot query field 'titel' ... Did you mean 'title'`; `is_elective` was unknown | Strawberry exposes the typed schema and converts Python names to camelCase | used `title` and `isElective` |
-| 2 | `\| None` removed from the `course` query, a nonexistent course | the nullable field first returned `{"course": null}`; after making it non-null, null propagated and `data` became null | GraphQL propagates null through a non-null field | restored `CourseType \| None` |
-| 3 | a mutation with the GET method | HTTP 400: mutations are not allowed with GET | GET must stay read-only; GraphQL mutations use POST | sent the mutation as a POST body |
-| 4 | `more_students.sql`: 3 and 20 students, the SQL counter | before loaders the two queries were 7/7 and then 27/24 SQL statements | nested relationship resolvers issued one query per parent row | added per-request DataLoaders |
-| 5 | a DataLoader batch function that does not match rows by key | one version raised `WrongNumberOfResultsReturned`; another silently attached the wrong course | database row order and missing keys do not match the loader key list by position | grouped rows by key and returned one result for every requested key |
-| 6 | six dangerous queries without protection and with it | before: depth and 12 aliases ran and database errors leaked; after: five short errors, and rejected queries used 0 SQL | the unprotected client controlled query cost and raw resolver exceptions | enabled depth, alias, argument, and masking protection |
-| 7 | introspection off, a typo in a field name | `__schema` was rejected, ordinary queries worked, and `Did you mean` still revealed field names | disabling introspection hides the schema map but is not authorization | restored introspection for development and kept authorization as a separate concern |
-| 8 | client failures: a typo, no `errors` check, the API stopped | `GraphQLRequestError: Cannot query field 'titel'`; without the check, only a null destructuring error; with no API, `fetch failed` | GraphQL can return errors with HTTP 200, while a network failure has no response | `gql` checks both `res.ok` and `body.errors`, then restored the working query |
+All deliberate weakening was temporary and restored. Backend variants ran in an
+isolated TestClient process against the disposable database, so the listening
+API retained its checks. The DAL variant was tested locally and immediately
+restored. Timings are measurements on this machine, not guaranteed constants.
+
+| No. | Experiment | What I saw | Cause | How I fixed it |
+|---|---|---|---|---|
+| 1 | Missing/short key; two hashes of one password | Both invalid settings rejected; hashes differ, both verify, wrong password fails; Argon2id m=65536,t=3,p=4; two hashes plus three verifies took 127.9 ms total | Settings validation; random salts; memory/work factors | Generated a local 64-hex-character key; retained recommended Argon2id |
+| 2 | Login time with/without DUMMY_HASH, 40 requests each | Isolated HTTP medians without dummy: unknown 3.9 ms / known 36.8 ms; with dummy: 29.4 / 29.4 ms. Listening API: 28.9 / 29.1 ms | Early return reveals missing account; dummy performs equivalent hashing work | Restored unconditional verify with real or dummy hash |
+| 3 | Nine tokens with signature verification disabled | Normal 9/9; weakened 3/9; edited sub and alg=none both returned admin 200 | Decoding without verification trusts attacker-controlled claims and bypasses normal checks | Restored algorithm/signature/issuer/expiry/required-claim checks; 9/9 |
+| 4 | Change DB role while reusing the same token | Admin → student → admin: 200,403,200; student → admin → student: 403,200,403 | Authorization reads current database role | Restored original roles; kept DB lookup per request |
+| 5 | Remove REST owner check | Matrix 13/14; Aigerim enrolled Daniyar with 201 | Login alone does not prove ownership | Restored can_access_student before service call; 14/14 |
+| 6 | Root-only GraphQL permission; then non-null protected email | Root-only: 7/9, another email leaked and all 4 nested emails shown. Non-null: 7/9, profile/list data nulled. Restored: 9/9, 2 shown/2 hidden | Alternative graph paths bypass root checks; non-null errors propagate to nullable ancestors | Permission on Student.email with str-or-None |
+| 7 | Forged session cookie; proxy alone | Full DAL: 307 to login; temporary proxy-only page: 200; restored: 307 | Cookie presence proves nothing about the signature | Kept verifySession at the account data read |
+| 8 | Copy token, then log out | Cookie removed; account redirects to login; copied token still gives /me 200. Flags: HttpOnly, Secure, SameSite=Lax, path=/; document.cookie empty | Browser logout deletes its copy, not JWT validity | Kept requested 15-minute expiry; documented revocation as future work |
+
+Browser checks also confirmed that a wrong password shows the generic error,
+keeps the email, clears the password, and that a valid login displays the user
+and role. The session cookie had about 898 seconds remaining immediately after
+login, consistent with Max-Age=900.
 
 ## Decisions
 
-- Rules and their error codes live once in `services.py` so REST and GraphQL do
-  not duplicate checks that could drift apart. REST translates a code to an HTTP
-  status and Problem Details; GraphQL translates the same code to `userErrors`.
-- Loaders are created in each request `Context` because their cache must not leak
-  objects between users or outlive the SQLAlchemy session. A batch function
-  matches rows by key because SQL does not promise the same order as the input
-  keys and some keys may have no row.
-- `check_limit` and `parse_id` give clients clear messages for expected invalid
-  input. `MaskErrors` is the second layer for unforeseen database or programming
-  failures: it keeps the full traceback on the server but prevents implementation
-  details from reaching the client.
+- **Read the role from the database.** A token carries the user ID, not a role
+  snapshot. This costs one lookup per authenticated request, but changing a role
+  affects the next request immediately without waiting for token expiry.
+- **Protect a nullable GraphQL type field.** A student can be reached through
+  several roots and relationships, so Student.email must enforce its own policy.
+  Allowing null keeps permitted profile fields visible while the forbidden email
+  becomes null with an error at its path.
+- **Verify next to the data.** Proxy only redirects visitors without a cookie.
+  Any string can satisfy that presence check; verifySession asks the API to
+  validate the token and current user before rendering account data.
 
-## Bonus
-
-- **Validation errors as Problem Details.** The `RequestValidationError` handler
-  reads every item from `exc.errors()` and maps its location and message into an
-  `errors` list. RFC 9457 permits extension members, so this list supplements the
-  required Problem Details fields and lets the client fix every invalid value in
-  one response.
-- **Shared `createStudent` rule.** `services.create_student` rejects a name with
-  fewer than two non-space characters as `INVALID_NAME`. REST maps the new code
-  to a 422 `invalid-name` Problem Details response, while GraphQL returns it in
-  `userErrors`; every new service code needs a REST entry in `PROBLEMS` to avoid
-  an unhandled 500 response.
+This implements the core Lab 9 submission. Lab 9 extras are not mixed into main;
+the document requires them on a separate `lab9-extras` branch if undertaken.
