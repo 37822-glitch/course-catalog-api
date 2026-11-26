@@ -64,7 +64,7 @@ In the frontend repository:
 
 ```bash
 npm ci
-# In .env.local: API_URL=http://localhost:8000
+cp .env.example .env.local
 npm run dev
 ```
 
@@ -207,6 +207,16 @@ Browser checks also confirmed that a wrong password shows the generic error,
 keeps the email, clears the password, and that a valid login displays the user
 and role. The session cookie had about 898 seconds remaining immediately after
 login, consistent with Max-Age=900.
+
+Decoding a demo JWT without its key exposed sub, iss, iat and exp; exp minus iat
+was 900 seconds. These claims are base64url-encoded, not encrypted: a signature
+protects integrity, not confidentiality. Passwords or other secrets must never
+be placed in the payload, and decoding without verification is not authentication.
+
+A token in localStorage would be directly readable by page JavaScript and by an
+injected script. HttpOnly prevents that direct cookie read, as the empty
+document.cookie observation showed; it does not prevent an injected script from
+making requests as the user, so it does not replace XSS prevention.
 
 ## Decisions
 
